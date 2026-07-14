@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/vite.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>AR Operator & Scanner</title>
+    <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700&family=Rajdhani:wght@500;700&display=swap" rel="stylesheet">
+    
+    <!-- TensorFlow.js and Hand Pose Detection via CDN to avoid Vite bundling errors -->
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-core"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-converter"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-backend-webgl"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/hand-pose-detection"></script>
+  </head>
+  <body>
+    <div id="app">
+      <!-- Camera View Layer -->
+      <video id="camera-feed" autoplay playsinline muted></video>
+      
+      <!-- 3D AI Pet Layer -->
+      <canvas id="pet-canvas"></canvas>
+      
+      <!-- HUD Overlay Layer -->
+      <div id="hud-overlay">
+        <header class="hud-header">
+          <div class="system-status">SYS: ONLINE</div>
+          <div class="operator-status">OPR: STANDBY</div>
+        </header>
+
+        <!-- Scanner Reticle -->
+        <div id="scanner-reticle" class="hidden">
+          <div class="corner top-left"></div>
+          <div class="corner top-right"></div>
+          <div class="corner bottom-left"></div>
+          <div class="corner bottom-right"></div>
+          <div class="scan-line"></div>
+        </div>
+
+        <div id="dialogue-box" class="glass-panel">
+          <p id="dialogue-text">システム起動中... オペレーターを呼び出しています。</p>
+        </div>
+
+        <div class="controls">
+          <button id="btn-use-sample" class="cyber-button" style="margin-right: 15px;">USE SAMPLE</button>
+          <button id="btn-start-scan" class="cyber-button" disabled>SCAN INIT</button>
+          <button id="btn-open-hangar" class="cyber-button" style="margin-left: 15px;">HANGAR</button>
+        </div>
+      </div>
+
+      <!-- Sample Gallery Overlay -->
+      <div id="sample-overlay" class="hidden glass-panel-dark" style="z-index: 5;">
+        <h2 class="result-title">SELECT TARGET</h2>
+        <div class="sample-grid">
+          <img src="/samples/sample1.png" class="sample-img" data-src="/samples/sample1.png" />
+          <img src="/samples/sample2.png" class="sample-img" data-src="/samples/sample2.png" />
+          <img src="/samples/sample3.png" class="sample-img" data-src="/samples/sample3.png" />
+          <img src="/samples/sample4.png" class="sample-img" data-src="/samples/sample4.png" />
+          <img src="/samples/sample5.png" class="sample-img" data-src="/samples/sample5.png" />
+        </div>
+        <button id="btn-close-sample" class="cyber-button red" style="margin-top: 20px;">CANCEL</button>
+      </div>
+
+      <!-- Battle/Result Overlay -->
+      <div id="result-overlay" class="hidden glass-panel-dark">
+        <h2 class="result-title">UNIT DETECTED</h2>
+        <div class="stats-container">
+          <div class="stat-row"><span class="stat-label">CLASS</span><span id="stat-class" class="stat-value">---</span></div>
+          <div class="stat-row"><span class="stat-label">HP</span><div class="bar-bg"><div id="bar-hp" class="bar-fill hp" style="width: 0%"></div></div></div>
+          <div class="stat-row"><span class="stat-label">ATK</span><div class="bar-bg"><div id="bar-atk" class="bar-fill atk" style="width: 0%"></div></div></div>
+          <div class="stat-row"><span class="stat-label">DEF</span><div class="bar-bg"><div id="bar-def" class="bar-fill def" style="width: 0%"></div></div></div>
+          <div class="stat-row"><span class="stat-label">SPD</span><div class="bar-bg"><div id="bar-spd" class="bar-fill spd" style="width: 0%"></div></div></div>
+          <div class="skill-box">
+            <span class="skill-label">SKILL: </span><span id="stat-skill" class="skill-value">---</span>
+          </div>
+        </div>
+        <div style="display: flex; gap: 10px;">
+          <button id="btn-save-result" class="cyber-button">SAVE TO HANGAR</button>
+          <button id="btn-close-result" class="cyber-button red">SYSTEM RESET</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ============================================= -->
+    <!-- HANGAR & ARENA: body直下に配置。#appの外。 -->
+    <!-- これによりz-index競合やpointer-events問題を完全排除 -->
+    <!-- ============================================= -->
+
+    <!-- Hangar Overlay (FULLSCREEN, body直下) -->
+    <div id="hangar-overlay" class="fullscreen-overlay" style="display: none;">
+      <button id="btn-close-hangar" class="fixed-top-close" onclick="document.getElementById('hangar-overlay').style.display='none'">✕ CLOSE</button>
+      <h2 class="result-title" style="margin-top: 60px;">MECHA HANGAR</h2>
+      <div id="hangar-list" class="hangar-grid">
+        <!-- Populated by JS -->
+      </div>
+    </div>
+
+    <!-- Arena Overlay (FULLSCREEN, body直下) -->
+    <div id="arena-overlay" class="fullscreen-overlay" style="display: none;">
+      <canvas id="battle-canvas"></canvas>
+      
+      <!-- Small camera preview for hand tracking -->
+      <video id="arena-camera-preview" autoplay playsinline muted></video>
+
+      <button id="btn-leave-arena" class="fixed-top-close" onclick="document.getElementById('arena-overlay').style.display='none'">✕ RETURN</button>
+
+      <h2 class="result-title" style="text-align: center; margin-top: 60px;">BATTLE ARENA</h2>
+      
+      <div style="text-align: center; margin-bottom: 20px;">
+        <button id="btn-start-battle" class="cyber-button" style="font-size: 2rem; padding: 20px 50px;">ENGAGE (BATTLE START)</button>
+      </div>
+      
+      <div class="arena-layout">
+        <div class="fighter-panel" id="arena-p1">
+          <h3 id="p1-name">PLAYER</h3>
+          <div class="hp-bar-container"><div id="p1-hp-fill" class="hp-bar-fill"></div></div>
+          <p id="p1-hp-text">100 / 100</p>
+        </div>
+        
+        <div class="vs-badge">VS</div>
+        
+        <div class="fighter-panel" id="arena-p2">
+          <h3 id="p2-name">CPU</h3>
+          <div class="hp-bar-container"><div id="p2-hp-fill" class="hp-bar-fill"></div></div>
+          <p id="p2-hp-text">100 / 100</p>
+        </div>
+      </div>
+
+      <div id="battle-log" class="battle-log-box">
+        <!-- Battle logs go here -->
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
